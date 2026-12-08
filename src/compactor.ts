@@ -4,6 +4,8 @@ export interface CompactorOptions {
   readonly idleMs: number;
   readonly cacheTtlMs: number;
   readonly includeSubagents: boolean;
+  /** Sessions whose last measured context is smaller than this are not compacted. 0 disables the check. */
+  readonly minContextTokens: number;
 }
 
 export interface CompactorDeps {
@@ -29,6 +31,8 @@ export interface IdleCompactor {
   modelCalled(sessionID: string): void;
   /** A compaction request by anyone (manual or automatic): this stretch has had its compaction. */
   compactionRequested(sessionID: string): void;
+  /** The session's context size, in tokens, after its latest model step. */
+  contextMeasured(sessionID: string, tokens: number): void;
   executionStarted(sessionID: string): void;
   executionSettled(sessionID: string): void;
   /** A keep-alive ping: the countdown restarts from here, so compaction waits until warming stops. */
@@ -50,6 +54,8 @@ interface Stretch {
   requesting: boolean;
   /** Bumped on every transition; a callback scheduled or started under an older value is stale. */
   generation: number;
+  /** Latest measured context size; unknown until a step of this session has ended under this instance. */
+  contextTokens?: number;
   cancel?: () => void;
 }
 
@@ -98,6 +104,19 @@ export function createIdleCompactor(options: CompactorOptions, deps: CompactorDe
         return;
       }
 
+      // Compacting a small context loses detail for little saving. An unmeasured session is skipped too: the
+      // floor is a promise not to compact small sessions, and a guess could break it.
+      if (options.minContextTokens > 0) {
+        if (stretch.contextTokens === undefined) {
+          deps.trace({ event: "skipped", sessionID, why: "context-size-unknown", idleMs: elapsed });
+          return;
+        }
+        if (stretch.contextTokens < options.minContextTokens) {
+          deps.trace({ event: "skipped", sessionID, why: "below-min-context", idleMs: elapsed, contextTokens: stretch.contextTokens });
+          return;
+        }
+      }
+
       stretch.compacted = true;
       void compactIdle(sessionID, generation, stretch, elapsed);
     };
@@ -144,6 +163,10 @@ export function createIdleCompactor(options: CompactorOptions, deps: CompactorDe
       stretch.requesting = false;
       stretch.compacted = true;
       disarm(sessionID, stretch, "compaction-seen");
+    },
+    contextMeasured(sessionID, tokens) {
+      const stretch = known(sessionID);
+      if (stretch) stretch.contextTokens = tokens;
     },
     executionStarted(sessionID) {
       const stretch = known(sessionID);

@@ -3,13 +3,14 @@ import { createIdleCompactor, type CompactorDeps, type CompactorOptions } from "
 import type { Trace } from "../../src/trace";
 
 const SECOND = 1_000;
-const OPTIONS: CompactorOptions = { idleMs: 290 * SECOND, cacheTtlMs: 300 * SECOND, includeSubagents: false };
+// The context floor is off here so the timing tests need no measurement; "minimum context size" covers it.
+const OPTIONS: CompactorOptions = { idleMs: 290 * SECOND, cacheTtlMs: 300 * SECOND, includeSubagents: false, minContextTokens: 0 };
 const SESSION = "ses_primary";
 
 type ScheduledRun = { readonly dueAt: number; readonly run: () => void; cancelled: boolean };
 
 /** Deterministic clock: timers run only when the test advances or jumps time. */
-function harness(overrides: Partial<CompactorDeps> = {}) {
+function harness(overrides: Partial<CompactorDeps> = {}, options: CompactorOptions = OPTIONS) {
   let clock = 0;
   const scheduled: ScheduledRun[] = [];
   const compacted: string[] = [];
@@ -37,7 +38,7 @@ function harness(overrides: Partial<CompactorDeps> = {}) {
     },
     ...overrides,
   };
-  const compactor = createIdleCompactor(OPTIONS, deps);
+  const compactor = createIdleCompactor(options, deps);
 
   /** Let pending promise continuations (eligibility lookup, compaction request) settle. */
   const settle = async (): Promise<void> => {
@@ -510,5 +511,91 @@ describe("decision trace", () => {
       h.compactor.executionSettled(SESSION);
     }
     expect(events(h)).toEqual([]);
+  });
+});
+
+describe("minimum context size", () => {
+  const FLOOR: CompactorOptions = { ...OPTIONS, minContextTokens: 100_000 };
+
+  test("does not compact a session whose last measured context is below the minimum", async () => {
+    const h = harness({}, FLOOR);
+    h.compactor.modelCalled(SESSION);
+    h.compactor.contextMeasured(SESSION, 99_999);
+    h.compactor.executionSettled(SESSION);
+
+    await h.advanceTo(290 * SECOND);
+    expect(h.compacted).toEqual([]);
+    expect(h.traces.at(-1)).toEqual({
+      event: "skipped",
+      sessionID: SESSION,
+      why: "below-min-context",
+      idleMs: 290 * SECOND,
+      contextTokens: 99_999,
+    });
+  });
+
+  test("compacts a session whose last measured context has reached the minimum", async () => {
+    const h = harness({}, FLOOR);
+    h.compactor.modelCalled(SESSION);
+    h.compactor.contextMeasured(SESSION, 100_000);
+    h.compactor.executionSettled(SESSION);
+
+    await h.advanceTo(290 * SECOND);
+    expect(h.compacted).toEqual([SESSION]);
+  });
+
+  test("uses the latest measurement, so a session that grew past the minimum is compacted", async () => {
+    const h = harness({}, FLOOR);
+    h.compactor.modelCalled(SESSION);
+    h.compactor.contextMeasured(SESSION, 40_000);
+    h.compactor.contextMeasured(SESSION, 120_000);
+    h.compactor.executionSettled(SESSION);
+
+    await h.advanceTo(290 * SECOND);
+    expect(h.compacted).toEqual([SESSION]);
+  });
+
+  test("does not compact when the context size was never measured, rather than guessing", async () => {
+    const h = harness({}, FLOOR);
+    h.compactor.modelCalled(SESSION);
+    h.compactor.executionSettled(SESSION);
+
+    await h.advanceTo(290 * SECOND);
+    expect(h.compacted).toEqual([]);
+    expect(h.traces.at(-1)).toEqual({ event: "skipped", sessionID: SESSION, why: "context-size-unknown", idleMs: 290 * SECOND });
+  });
+
+  test("a session skipped for being small can still compact in a later stretch once it has grown", async () => {
+    const h = harness({}, FLOOR);
+    h.compactor.modelCalled(SESSION);
+    h.compactor.contextMeasured(SESSION, 50_000);
+    h.compactor.executionSettled(SESSION);
+    await h.advanceTo(290 * SECOND);
+
+    h.compactor.userPrompted(SESSION);
+    h.compactor.modelCalled(SESSION);
+    h.compactor.contextMeasured(SESSION, 150_000);
+    h.compactor.executionSettled(SESSION);
+    await h.advanceTo(600 * SECOND);
+    expect(h.compacted).toEqual([SESSION]);
+  });
+
+  test("a minimum of zero compacts without any measurement", async () => {
+    const h = harness();
+    h.compactor.modelCalled(SESSION);
+    h.compactor.executionSettled(SESSION);
+
+    await h.advanceTo(290 * SECOND);
+    expect(h.compacted).toEqual([SESSION]);
+  });
+
+  test("a measurement for a session this instance never owned creates no state", async () => {
+    const h = harness({}, FLOOR);
+    h.compactor.contextMeasured("ses_foreign", 500_000);
+    h.compactor.executionSettled("ses_foreign");
+
+    await h.advanceTo(290 * SECOND);
+    expect(h.compacted).toEqual([]);
+    expect(h.traces).toEqual([]);
   });
 });
