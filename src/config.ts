@@ -4,6 +4,8 @@ import { isAbsolute } from "node:path";
 export const DEFAULT_IDLE_SECONDS = 290;
 /** Anthropic's default prompt-cache lifetime. Set to 3600 for accounts on the 1-hour tier. */
 export const DEFAULT_CACHE_TTL_SECONDS = 300;
+/** Sessions smaller than this are left alone: compacting a small context loses detail and saves little. 0 disables the floor. */
+export const DEFAULT_MIN_CONTEXT_TOKENS = 120_000;
 
 /** Must match the native `opencode.warming` default, or a customised warming prompt must be set here too. */
 export const DEFAULT_WARMING_PROMPT =
@@ -13,17 +15,27 @@ export interface AutoCompactConfig {
   readonly idleSeconds: number;
   readonly cacheTtlSeconds: number;
   readonly includeSubagents: boolean;
+  /** Smallest context, in tokens, that is worth compacting. 0 compacts sessions of any size. */
+  readonly minContextTokens: number;
   readonly warmingPrompt: string;
   /** Decision log path; `false` disables the file. `undefined` means the default state-directory path. */
   readonly logFile: string | false | undefined;
 }
 
-const KNOWN_KEYS = new Set(["idleSeconds", "cacheTtlSeconds", "includeSubagents", "warmingPrompt", "logFile"]);
+const KNOWN_KEYS = new Set(["idleSeconds", "cacheTtlSeconds", "includeSubagents", "minContextTokens", "warmingPrompt", "logFile"]);
 
 function positiveInteger(value: unknown, name: string, fallback: number): number {
   if (value === undefined) return fallback;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`opencode-autocompact: ${name} must be a positive integer`);
+  }
+  return value;
+}
+
+function nonNegativeInteger(value: unknown, name: string, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`opencode-autocompact: ${name} must be a non-negative integer`);
   }
   return value;
 }
@@ -38,7 +50,7 @@ export function parseConfig(raw: unknown): AutoCompactConfig {
   if (unknown.length > 0) {
     throw new Error(`opencode-autocompact: unknown option(s): ${unknown.join(", ")}`);
   }
-  const { idleSeconds, cacheTtlSeconds, includeSubagents, warmingPrompt, logFile } = raw as Record<string, unknown>;
+  const { idleSeconds, cacheTtlSeconds, includeSubagents, minContextTokens, warmingPrompt, logFile } = raw as Record<string, unknown>;
   if (logFile !== undefined && logFile !== false && (typeof logFile !== "string" || !isAbsolute(logFile))) {
     throw new Error("opencode-autocompact: logFile must be an absolute path or false");
   }
@@ -52,6 +64,7 @@ export function parseConfig(raw: unknown): AutoCompactConfig {
     idleSeconds: positiveInteger(idleSeconds, "idleSeconds", DEFAULT_IDLE_SECONDS),
     cacheTtlSeconds: positiveInteger(cacheTtlSeconds, "cacheTtlSeconds", DEFAULT_CACHE_TTL_SECONDS),
     includeSubagents: includeSubagents ?? false,
+    minContextTokens: nonNegativeInteger(minContextTokens, "minContextTokens", DEFAULT_MIN_CONTEXT_TOKENS),
     warmingPrompt: warmingPrompt ?? DEFAULT_WARMING_PROMPT,
     logFile,
   };

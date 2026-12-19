@@ -7,6 +7,7 @@ describe("parseConfig defaults", () => {
       idleSeconds: 290,
       cacheTtlSeconds: 300,
       includeSubagents: false,
+      minContextTokens: 120_000,
       warmingPrompt: DEFAULT_WARMING_PROMPT,
       logFile: undefined,
     });
@@ -61,5 +62,16 @@ describe("parseConfig rejects unsafe or ambiguous options", () => {
 
   test("rejects options that are not an object", () => {
     expect(() => parseConfig(["290"])).toThrow("options must be an object");
+  });
+});
+
+describe("parseConfig minimum context size", () => {
+  test("accepts a custom minimum, and zero to compact sessions of any size", () => {
+    expect(parseConfig({ minContextTokens: 50_000 }).minContextTokens).toBe(50_000);
+    expect(parseConfig({ minContextTokens: 0 }).minContextTokens).toBe(0);
+  });
+
+  test.each([-1, 1.5, Number.NaN, "100000"])("rejects a minContextTokens that is not a non-negative integer (%p)", value => {
+    expect(() => parseConfig({ minContextTokens: value })).toThrow("minContextTokens must be a non-negative integer");
   });
 });

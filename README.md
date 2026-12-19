@@ -60,6 +60,7 @@ For default settings, keep the warming `interval` below `idleSeconds` (native de
 | `idleSeconds` | `290` | Idle time after a settled run before compacting. Must be a positive integer less than `cacheTtlSeconds`. |
 | `cacheTtlSeconds` | `300` | Prompt-cache lifetime used by the expiry guard. Use `3600` for accounts on the 1-hour tier and set `idleSeconds` accordingly (for example `3300`). |
 | `includeSubagents` | `false` | Also compact child sessions. |
+| `minContextTokens` | `120000` | Smallest context worth compacting, in tokens, as measured by the session's latest model step (the figure the host shows as its context). Smaller sessions, and sessions not yet measured, are skipped. `0` compacts sessions of any size. |
 | `warmingPrompt` | native keep-alive prompt | Must match a customised `warming.prompt` in the host config. The default is `This is a keep-alive request. Do not perform any work or use tools. Reply with exactly: OK`. |
 | `logFile` | `$XDG_STATE_HOME/opencode-autocompact/decisions.jsonl` | Absolute path for the decision log, or `false` to disable it. Falls back to `~/.local/state` when `XDG_STATE_HOME` is unset or empty. |
 
@@ -77,7 +78,7 @@ Every line has `at`, `instance` (the location whose plugin instance decided) and
 | `owned` | A prompt or model call reached this instance's hooks (`via`). Only then is a session a candidate. |
 | `armed` / `disarmed` | A countdown started (`via`: `settled` run or `keepalive`), or a pending countdown was cancelled (`why`). |
 | `keepalive-ignored`, `settle-ignored` | A signal changed nothing, and `why`. |
-| `skipped` | The countdown ended without compacting: `cache-expired`, `ineligible`, or `activity-during-lookup`. |
+| `skipped` | The countdown ended without compacting: `cache-expired`, `below-min-context` (with `contextTokens`), `context-size-unknown`, `ineligible`, or `activity-during-lookup`. |
 | `compacting` / `compact-result` | The request was sent, and whether it was accepted (`ok`, `errorName`). |
 | `compaction-seen` | The host reported a compaction: `by: "plugin"` or `"other"` (a user's). |
 
@@ -85,7 +86,7 @@ The plugin does not use `ctx.storage`; eligibility is held in memory, and the op
 
 ## Limitations
 
-- Compaction is **lossy** and is a model call. It runs whether or not you intended to come back, and there is no context-size floor, so small sessions can be compacted too.
+- Compaction is **lossy** and is a model call. It runs whether or not you intended to come back, for any session at or above `minContextTokens`.
 - Eligibility is in memory and resets on every host restart. A session becomes eligible again only after it runs or receives a prompt under the new host.
 - A run that began before the plugin loaded and settles afterwards is never compacted, because no hook of this instance saw it start.
 - A session run only by something that fires neither the `prompt` nor the `context` hook is never owned, so it is never compacted. That fails safe.

@@ -68,7 +68,7 @@ const createHost = (withPlugin: boolean) => OpenCode.create({
     update: "disable", model: "autocompacttest/fixture",
     // Keep-alives must land inside the idle window and stop before the idle timer can fire.
     warming: { interval: "1 second", duration: "4 seconds" },
-    plugins: ["*", "-opencode.provider.*", ...(withPlugin ? [{ package: pluginDirectory, options: { idleSeconds: IDLE_SECONDS, cacheTtlSeconds: CACHE_TTL_SECONDS, logFile: decisionLogPath } }] : [])],
+    plugins: ["*", "-opencode.provider.*", ...(withPlugin ? [{ package: pluginDirectory, options: { idleSeconds: IDLE_SECONDS, cacheTtlSeconds: CACHE_TTL_SECONDS, minContextTokens: 0, logFile: decisionLogPath } }] : [])],
   }) },
   models: { fetch: false, snapshot: false }, fs: { filewatcher: false, fff: false }, plugins: [fixture],
 });

@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { createIdleCompactor } from "./compactor";
 import { parseConfig } from "./config";
+import { contextTokens } from "./context";
 import { createDecisionLog, defaultLogPath } from "./log";
 import { failOpen } from "./safe";
 import { isWarmingPing } from "./warming";
@@ -23,6 +24,7 @@ export default Plugin.define({
         idleMs: config.idleSeconds * 1000,
         cacheTtlMs: config.cacheTtlSeconds * 1000,
         includeSubagents: config.includeSubagents,
+        minContextTokens: config.minContextTokens,
       },
       {
         now: () => Date.now(),
@@ -75,6 +77,11 @@ export default Plugin.define({
       const sessionID = (event.data as { sessionID?: string } | undefined)?.sessionID;
       if (sessionID === undefined) return;
       switch (event.type) {
+        case "session.step.ended": {
+          const tokens = contextTokens((event.data as { tokens?: unknown }).tokens);
+          if (tokens !== undefined) compactor.contextMeasured(sessionID, tokens);
+          break;
+        }
         case "session.execution.started":
           compactor.executionStarted(sessionID);
           break;
@@ -96,7 +103,7 @@ export default Plugin.define({
       }
     });
 
-    log?.sink({ event: "loaded", idleSeconds: config.idleSeconds, cacheTtlSeconds: config.cacheTtlSeconds, includeSubagents: config.includeSubagents });
+    log?.sink({ event: "loaded", idleSeconds: config.idleSeconds, cacheTtlSeconds: config.cacheTtlSeconds, includeSubagents: config.includeSubagents, minContextTokens: config.minContextTokens });
     return async () => {
       subscription.abort();
       compactor.dispose();
